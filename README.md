@@ -11,12 +11,17 @@ Add the following to ~/.bashrc to use the mechanics of `git diff` while outputti
 fdiff() {
     (
         export TABLE_MODE=1
+        export FSJD_WIDTH="${FSJD_WIDTH:-auto}"
         export GIT_EXTERNAL_DIFF=~/fsjd/frappe_schema_json_diff.py
         git --no-pager diff "$@"
         unset GIT_EXTERNAL_DIFF
     )
 }
 ```
+
+The Python CLI defaults to `FSJD_WIDTH=auto`: it fits the terminal when output
+is interactive, or uses 150 columns when output is redirected (including CI).
+Set `FSJD_WIDTH` to a positive integer to override either width.
 
 #### Go
 ```
@@ -36,7 +41,7 @@ For example, `fdiff HEAD HEAD~1` is equivalent to running `git --no-pager diff H
 The diff output will appear in a runner terminal for pull requests and pushes, and in the case of pull requests, a comment on the PR will also appear.
 
 
-Copy the file `.github/workflows/main.yaml` along with its parent directories into the root folder of a custom app. Change the branch on lines 4 and 6 if applicable. Keep the `1` on line 24 to print table diffs or change it to `0` for trees.
+Copy the file `.github/workflows/main.yaml` along with its parent directories into the root folder of a custom app. Change the branch on lines 4 and 6 if applicable. Keep `TABLE_MODE=1` to print table diffs or change it to `0` for trees. The Python workflow sets `FSJD_WIDTH=150` for consistent report width; change that number if needed.
 
 ## Output
 Runner terminals will show JSON file names and diff content for any modified files, and the whole contents of added and deleted files; a renamed file is noted with its old name. If any schema changes (changed JSON) are present, the workflow will fail.  
