@@ -24,6 +24,7 @@ jobs:
           chmod +x ./frappe_schema_json_diff.py
           echo "GIT_EXTERNAL_DIFF=./frappe_schema_json_diff.py" >> $GITHUB_ENV
           echo "TABLE_MODE=1" >> $GITHUB_ENV
+          echo "FSJD_WIDTH=150" >> $GITHUB_ENV
 
       - name: Diff
         run: |

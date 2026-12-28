@@ -3,6 +3,7 @@
 python -m unittest discover tests
 """
 
+import errno
 import json
 import os
 import re
@@ -18,7 +19,10 @@ SCRIPT = Path(__file__).resolve().parent.parent / "frappe_schema_json_diff.py"
 ABSENT = object()  # the side of an added or deleted file that git gives as /dev/null
 
 
-def fsjd(base, head, table_mode=0, renamed_from="", path="doc.json") -> str:
+def fsjd(
+    base, head, table_mode=0, renamed_from="", path="doc.json",
+    env=None, terminal_columns=None,
+) -> str:
     with tempfile.TemporaryDirectory() as tmp:
         old, new = Path(tmp, "old_doc.json"), Path(tmp, "doc.json")
         # path old-file old-hex old-mode new-file new-hex new-mode [new-path xfrm-msg]
@@ -32,14 +36,49 @@ def fsjd(base, head, table_mode=0, renamed_from="", path="doc.json") -> str:
                 side.write_text(
                     value if type(value) is str else json.dumps(value, indent=1)
                 )
-        result = subprocess.run(
-            [sys.executable, SCRIPT, *map(str, args)],
-            capture_output=True,
-            text=True,
-            env={**os.environ, "TABLE_MODE": str(table_mode)},
-        )
-    assert result.returncode == 0, result.stdout + result.stderr
-    return re.sub(r"\x1b\[[0-9;]*m", "", result.stdout)
+        cmd = [sys.executable, SCRIPT, *map(str, args)]
+        run_env = {
+            **os.environ, "TABLE_MODE": str(table_mode),
+            "FSJD_WIDTH": "auto", **(env or {}),
+        }
+        if terminal_columns is None:
+            result = subprocess.run(cmd, capture_output=True, text=True, env=run_env)
+            stdout = result.stdout
+        else:
+            import fcntl
+            import struct
+            import termios
+
+            master, slave = os.openpty()
+            try:
+                try:
+                    fcntl.ioctl(
+                        slave, termios.TIOCSWINSZ,
+                        struct.pack("HHHH", 24, terminal_columns, 0, 0),
+                    )
+                    # The width test emits a small table that fits the PTY buffer.
+                    result = subprocess.run(
+                        cmd, stdout=slave, stderr=subprocess.PIPE, text=True,
+                        env=run_env, timeout=10,
+                    )
+                finally:
+                    os.close(slave)
+                output = bytearray()
+                while True:
+                    try:
+                        chunk = os.read(master, 4096)
+                    except OSError as error:
+                        if error.errno != errno.EIO:
+                            raise
+                        break
+                    if not chunk:
+                        break
+                    output.extend(chunk)
+                stdout = output.decode()
+            finally:
+                os.close(master)
+    assert result.returncode == 0, stdout + result.stderr
+    return re.sub(r"\x1b\[[0-9;]*m", "", stdout)
 
 
 def doctype(**kwargs) -> dict:
@@ -911,6 +950,38 @@ class TestAddedDeleted(unittest.TestCase):
         self.assertRegex(out, r"\+ \d+ description\s+.*\+ a\s+.*\+ line \[2\]")
         out = fsjd(doctype(description="a\nline [2]"), doctype(), table_mode=1)
         self.assertRegex(out, r"(?s)- a\s.*- line \[2\]")
+
+
+class TestOutputWidth(unittest.TestCase):
+    def table_width(self, env, terminal_columns=None):
+        out = fsjd(
+            doctype(module="Before"), doctype(module="After"),
+            table_mode=1, env=env, terminal_columns=terminal_columns,
+        )
+        return len(next(line for line in out.splitlines() if line.startswith("┏")))
+
+    def test_auto_width_when_redirected(self):
+        # COLUMNS alone must not change the width of a CI report.
+        self.assertEqual(
+            self.table_width({"FSJD_WIDTH": "auto", "TERM": "xterm", "COLUMNS": "61"}),
+            150,
+        )
+
+    def test_explicit_width(self):
+        self.assertEqual(self.table_width({"FSJD_WIDTH": "96", "TERM": "xterm"}), 96)
+
+    def test_explicit_width_on_dumb_terminal(self):
+        self.assertEqual(self.table_width({"FSJD_WIDTH": "96", "TERM": "dumb"}), 96)
+
+    @unittest.skipUnless(hasattr(os, "openpty"), "requires a pseudo-terminal")
+    def test_auto_width_when_interactive(self):
+        self.assertEqual(
+            self.table_width(
+                {"FSJD_WIDTH": "auto", "TERM": "xterm", "COLUMNS": ""},
+                terminal_columns=72,
+            ),
+            72,
+        )
 
 
 if __name__ == "__main__":

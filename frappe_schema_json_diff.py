@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import difflib
 from itertools import zip_longest
 import os
+import shutil
 import json
 from typing import Optional
 import sys
@@ -1014,10 +1015,31 @@ def is_json(text):
     return True
 
 
+def make_console() -> Console:
+    # Retain the fixed report width for CI and other redirected output.
+    size = shutil.get_terminal_size(fallback=(150, 25))
+    setting = os.getenv("FSJD_WIDTH", "auto")
+    if setting == "auto":
+        width = size.columns if sys.stdout.isatty() else 150
+    else:
+        try:
+            width = int(setting)
+            if width <= 0:
+                raise ValueError
+        except ValueError:
+            sys.exit("FSJD_WIDTH must be 'auto' or a positive integer")
+
+    # Specify both dimensions so older Rich versions also honor width when TERM=dumb.
+    return Console(
+        force_terminal=True, width=width, height=size.lines,
+        log_time=False, log_path=False,
+    )
+
+
 if __name__ == "__main__":
 
     # https://github.com/azrafe7/test_python_rich_on_gh_pages/blob/0015be3b6b1925c4d4c9acbaed319666ff7cec89/main.py
-    console = Console(force_terminal=True, width=150, log_time=False, log_path=False)
+    console = make_console()
 
     # path old-file old-hex old-mode new-file new-hex new-mode [new-path xfrm-msg]: an added
     # or deleted file has /dev/null and "." on its missing side, and a renamed one gets
